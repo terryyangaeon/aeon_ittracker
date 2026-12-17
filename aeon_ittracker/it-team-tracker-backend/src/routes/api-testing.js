@@ -68,6 +68,95 @@ router.put('/config', authMiddleware, async (req, res) => {
   }
 });
 
+// ==================== FETCH DOCLOG STAFF LIST (Admin only) ====================
+function resolveStaffUrl(rawUrl) {
+  const trimmed = (rawUrl || DEFAULT_DOCLOG_URL).trim();
+  if (/\/api\/integration\/staff(\?|$)/i.test(trimmed)) return trimmed;
+  if (/\/api\/integration\/reference(\?|$)/i.test(trimmed)) {
+    return trimmed.replace(/\/api\/integration\/reference/i, '/api/integration/staff');
+  }
+  const parsed = new URL(trimmed);
+  parsed.pathname = '/api/integration/staff';
+  parsed.search = '';
+  return parsed.toString();
+}
+
+router.post('/doclog/staff', authMiddleware, async (req, res) => {
+  try {
+    if (!req.user.admin) return res.status(403).json({ error: 'Admin access required' });
+
+    const rawUrl = typeof req.body.url === 'string' ? req.body.url.trim() : '';
+    const apiKey = typeof req.body.apiKey === 'string' ? req.body.apiKey.trim() : '';
+
+    if (!rawUrl || !/^https?:\/\//i.test(rawUrl)) {
+      return res.status(400).json({ error: 'A valid http(s) API Endpoint URL is required' });
+    }
+    if (!apiKey) {
+      return res.status(400).json({ error: 'API Key (X-API-Key) is required' });
+    }
+
+    let staffUrl;
+    try {
+      staffUrl = resolveStaffUrl(rawUrl);
+    } catch {
+      return res.status(400).json({ error: 'Invalid API Endpoint URL' });
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+
+    let upstreamRes;
+    try {
+      upstreamRes = await fetch(staffUrl, {
+        method: 'GET',
+        headers: {
+          'X-API-Key': apiKey,
+        },
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+
+    const rawText = await upstreamRes.text();
+    let parsed;
+    try {
+      parsed = JSON.parse(rawText);
+    } catch {
+      parsed = null;
+    }
+
+    if (!upstreamRes.ok) {
+      return res.status(upstreamRes.status).json({
+        ok: false,
+        status: upstreamRes.status,
+        staffUrl,
+        error: (parsed && parsed.error) || rawText || `HTTP ${upstreamRes.status}`,
+      });
+    }
+
+    const staff = Array.isArray(parsed && parsed.staff)
+      ? parsed.staff
+      : Array.isArray(parsed)
+        ? parsed
+        : [];
+
+    res.json({
+      ok: true,
+      status: upstreamRes.status,
+      staffUrl,
+      staff,
+    });
+  } catch (err) {
+    console.error('POST /api-testing/doclog/staff error:', err.message);
+    const isTimeout = err.name === 'AbortError';
+    res.status(502).json({
+      ok: false,
+      error: isTimeout ? 'Request timed out after 15 seconds' : err.message,
+    });
+  }
+});
+
 // ==================== CALL DOCLOG INTEGRATION API (Admin only) ====================
 router.post('/doclog', authMiddleware, async (req, res) => {
   try {
