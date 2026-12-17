@@ -44,6 +44,7 @@ app.use('/api/backup',       require('./routes/backup'));
 app.use('/api/email-alerts', require('./routes/email-alerts'));
 app.use('/api/suggestions',  require('./routes/suggestions'));
 app.use('/api/skills',       require('./routes/skills'));
+app.use('/api/api-testing',  require('./routes/api-testing'));
 
 app.get('/health', (req, res) => {
   res.json({ status: 'ok' });
